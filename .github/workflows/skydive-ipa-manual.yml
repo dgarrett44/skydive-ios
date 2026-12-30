@@ -1,0 +1,51 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          if ls *.xcworkspace >/dev/null 2>&1; then
+            TARGET_FLAG=(-workspace "$(ls -d *.xcworkspace | head -n 1)")
+          else
+            TARGET_FLAG=(-project "$(ls -d *.xcodeproj | head -n 1)")
+          fi
+
+          SCHEME="$(xcodebuild -list -json "${TARGET_FLAG[@]}" | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          root = data.get("workspace") or data.get("project") or {}
+          print(root["schemes"][0])
+          ')"
+
+          xcodebuild "${TARGET_FLAG[@]}" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package .ipa
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry Skydive-unsigned.ipa Payload
+
+      - name: Upload .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Skydive-unsigned-ipa
+          path: Skydive-unsigned.ipa
