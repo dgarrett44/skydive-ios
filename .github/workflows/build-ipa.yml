@@ -1,4 +1,4 @@
-name: Build SkyPhone IPA
+name: Skydive IPA Manual
 
 on:
   workflow_dispatch:
