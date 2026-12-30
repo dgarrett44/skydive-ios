@@ -1,0 +1,85 @@
+name: Build SkyPhone IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Xcode
+        run: xcodebuild -version
+
+      - name: Install build dependencies
+        run: |
+          command -v xcodegen || brew install xcodegen
+          command -v rg || brew install ripgrep
+          command -v rustup || brew install rustup
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Configure project
+        run: |
+          cp Config/Local.xcconfig.example Config/Local.xcconfig
+          echo "PROBE_BUNDLE_ID = com.andrewgarrett.skyphone" >> Config/Local.xcconfig
+          echo "PROBE_TEAM =" >> Config/Local.xcconfig
+
+      - name: Download dependencies
+        run: python3 Scripts/bootstrap.py
+
+      - name: Build Rust bridge
+        run: |
+          export RUSTUP_TOOLCHAIN=1.95.0
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
+          bash Scripts/build-glide-pairing.sh
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project CellUseDemo.xcodeproj \
+            -scheme CellUseDemo
+
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild \
+            -project CellUseDemo.xcodeproj \
+            -scheme CellUseDemo \
+            -skipMacroValidation \
+            -configuration Debug \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath .build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          python3 Scripts/package-unsigned.py
+          IPA=$(find . -type f -name "*.ipa" -print -quit)
+
+          if [ -z "$IPA" ]; then
+            echo "Error: IPA file not found"
+            exit 1
+          fi
+
+          mkdir -p workflow-output
+          cp "$IPA" workflow-output/SkyPhone-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyPhone-IPA
+          path: workflow-output/SkyPhone-unsigned.ipa
+          if-no-files-found: error
