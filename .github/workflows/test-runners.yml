@@ -1,0 +1,25 @@
+name: Test GitHub Runners
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test-runners:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - xcode-27
+          - macos-26
+          - ubuntu-latest
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+
+    steps:
+      - name: Check server
+        run: |
+          uname -a
+          if [ "$(uname -s)" = "Darwin" ]; then
+            xcodebuild -version
+          fi
